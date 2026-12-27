@@ -266,3 +266,4 @@ input[type=checkbox]{accent-color:var(--gold);width:17px;height:17px;flex:none}
 dialog .exports{flex-wrap:wrap}
 #importJSON{margin:10px 0 14px}
 #importFile::file-selector-button{border:none;border-radius:8px;padding:6px 10px;background:#303037;color:#f3f3f5;margin-right:10px;cursor:pointer}
+.legend{flex-wrap:wrap;row-gap:3px}.legend .replay{color:var(--gold);border:1px solid #ffb03333;border-radius:14px}

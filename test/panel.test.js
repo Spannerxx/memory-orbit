@@ -7,7 +7,8 @@ import {runInNewContext} from 'node:vm'
 // Layout, typography and native form controls still need a visual acceptance pass.
 const settle=()=>new Promise(resolve=>setImmediate(resolve))
 function demo(width) {
-  const listeners={},nodes=new Map()
+  const listeners={},nodes=new Map(),timers=new Map()
+  let timer=0
   const canvas=new Proxy({createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]||(()=>{})})
   const get=key=>{
     if(!nodes.has(key))nodes.set(key,{innerHTML:'',value:'',scrollTop:0,scrollLeft:0,
@@ -21,9 +22,9 @@ function demo(width) {
     FormData:class {constructor(form){return Object.entries(form.fields)}},
     ResizeObserver:class {observe(){}disconnect(){}},AbortController,
     document:{getElementById:()=>({attachShadow:()=>root})},window:{addEventListener(){}},
-    devicePixelRatio:2,setTimeout(){},clearTimeout(){}
+    devicePixelRatio:2,setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)}
   })
-  return {get,
+  return {get,timers,
     wheel(deltaY,timeStamp,props={}){
       let prevented=false
       listeners.wheel({target:{matches:s=>s==='.sky'},deltaY,deltaX:0,timeStamp,...props,preventDefault(){prevented=true}})
@@ -154,4 +155,22 @@ test('回顾日历、画像、项目、长期目标、那年今日均可切换',
   await click('close')
   await click('reviewTab',{value:'anniversary'})
   assert.match(screen(),/往年今天/)
+})
+
+test('全年回放可暂停和继续，切换至月份时清除回放',async()=>{
+  const {get,click,timers}=demo(980)
+  await settle()
+  const control=get('[data-do=replay]')
+  assert.match(get('main').innerHTML,/按日回放星盘/)
+  await click('replay')
+  assert.match(control.innerHTML,/暂停/)
+  assert.equal(timers.size,1)
+  await click('replay')
+  assert.match(control.innerHTML,/继续/)
+  assert.equal(timers.size,0)
+  await click('replay')
+  assert.equal(timers.size,1)
+  await click('view',{value:'month'})
+  assert.equal(timers.size,0)
+  assert.doesNotMatch(get('main').innerHTML,/按日回放星盘/)
 })

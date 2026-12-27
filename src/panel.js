@@ -7,6 +7,7 @@ import {clusters, searchable, dayKey, filterRows, fields, kinds, groups, summary
 import {renderSky,dialDate} from './sky.js'
 
 const glyphs={
+  play:'M6 4v16l13-8Z',pause:'M8 5v14m8-14v14',
   plus:'M12 5v14M5 12h14', close:'M6 6l12 12M18 6 6 18',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
   settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z',
@@ -129,7 +130,50 @@ export function mountOrbit(host, api, css, logo) {
     if(frame) cancelAnimationFrame(frame)
     frame=rotation=0
   }
+  let replayTimer,playback
+  function stopReplay(){
+    clearTimeout(replayTimer)
+    playback=null
+  }
+  function toggleReplay(){
+    const control=$('[data-do=replay]')
+    const label=(icon,name)=>{
+      control.innerHTML=ico(icon,14)+name
+      control.setAttribute('aria-label',name)
+      control.setAttribute('title',name)
+    }
+    if(playback?.playing){
+      playback.playing=false
+      clearTimeout(replayTimer)
+      label('play','继续')
+      return
+    }
+    if(!playback){
+      const days=groups([...filtered].reverse(),r=>dayKey(new Date(r.at)))
+      playback={days,index:0,visible:[],playing:false}
+    }
+    const series=playback
+    series.playing=true
+    label('pause','暂停')
+    function advance(){
+      if(stopped||series!==playback||!series.playing)return
+      if(document.hidden||dialog.open){replayTimer=setTimeout(advance,300);return}
+      const frame=series.days[series.index++]
+      if(!frame){
+        stopReplay()
+        paintDial()
+        label('play','回放')
+        return
+      }
+      const [day,rows]=frame
+      series.visible.push(...rows)
+      pick=renderSky($('.sky'),series.visible,{...state,until:day.slice(5).replace('-',' / ')})
+      replayTimer=setTimeout(advance,Math.min(1050,Math.max(100,16000/series.days.length)))
+    }
+    advance()
+  }
   function render(keep=false) {
+    stopReplay()
     cancelRotation()
     const scroll=keep?$('.feed')?.scrollTop:0
     const page=keep?$('.app').scrollTop:0
@@ -183,6 +227,7 @@ export function mountOrbit(host, api, css, logo) {
         <canvas class="sky" ${state.month?'role="slider" tabindex="0" aria-label="滚动选择日期"':'role="img" aria-label="'+period()+'，共 '+filtered.length+' 条记忆。可在右侧时间线浏览每条记录"'}></canvas>
         <div class="tip" hidden></div></div></div>
       <div class="legend">${Object.entries(kinds).map(([k,v])=>button('kind',v,`<i class="point ${k}"></i>${v}`,state.kind===k?'on':'',`data-value="${k}" aria-pressed="${state.kind===k}"`)).join('')}
+      ${!state.month&&filtered.length?button('replay','按日回放星盘',ico('play',14)+'回放','replay'):''}
       ${chip?button('clear','清除筛选',esc(state.category||state.search||state.tag||'清除筛选')+ico('close',13),'chip'):''}</div>
       <section class="facet">
         <div class="facetTop"><div class="switch">${Object.entries(fields).map(([k,v])=>choice('field',k,k===state.field,v)).join('')}</div>
@@ -497,6 +542,7 @@ export function mountOrbit(host, api, css, logo) {
     if(act==='reload')return read(data?.scope)
     if(!data)return
     switch(act) {
+      case 'replay':return toggleReplay()
       case 'reviewTab':journal.tab=value;return render()
       case 'range':journal.range=value;journal.tab='report';return render()
       case 'calendar':journal.anchor=Number(value);journal.range='day';journal.tab='report';return render()
@@ -646,12 +692,12 @@ export function mountOrbit(host, api, css, logo) {
       e.preventDefault();searchBox()
     }
   })
-  const refresh=()=>{if(!document.hidden&&data&&!busy&&!loading&&!dialog.open)void read(data.scope,true)}
+  const refresh=()=>{if(!playback?.playing&&!document.hidden&&data&&!busy&&!loading&&!dialog.open)void read(data.scope,true)}
   let last=0
   const poll=api.demo?null:setInterval(()=>{
     if(data?.sync?.running||Date.now()-last>=15000){last=Date.now();refresh()}
   },1000)
   on(window,'focus',refresh)
   void read(api.demo?'':'all')
-  return ()=>{stopped=true;cancelRotation();events.abort();clearTimeout(secretTimer);clearInterval(poll);clearTimeout(timer);resize.disconnect();dialog.close();root.replaceChildren()}
+  return ()=>{stopped=true;stopReplay();cancelRotation();events.abort();clearTimeout(secretTimer);clearInterval(poll);clearTimeout(timer);resize.disconnect();dialog.close();root.replaceChildren()}
 }

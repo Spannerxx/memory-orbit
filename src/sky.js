@@ -1,3 +1,4 @@
+import {memoryWeight} from './retrieval.js'
 // Positions are derived from dates and stable note ids, never from array order.
 function seeded(key) {
   let s=1779033703
@@ -137,13 +138,14 @@ export function renderSky(canvas, rows, state, tint) {
     if (count) line(p(start),p(start+height*Math.pow(count/max,.72)),width,tint||gold)
   })
   c.globalCompositeOperation='lighter'
-  for (const {x,y,color,rand,dim} of dots) {
+  const now=Date.now()
+  for (const {row,x,y,color,rand,dim} of dots) {
     if(dim) {
       glow(x,y,13,color,.07)
       circle(x,y,3,color+'62')
       continue
     }
-    const power=rand()
+    const power=Math.min(1,.42*rand()+.53*memoryWeight(row,now))
     const radius=(mini?4.5:month?4.6:1.2)+power**2*(mini?3:month?2:1.35)
     // Dim dust provides texture. Only the bright cores represent notes.
     if (!mini) {
@@ -159,7 +161,7 @@ export function renderSky(canvas, rows, state, tint) {
     glow(x,y,radius*4.8,color,.20+power*.12)
     glow(x,y,radius*2.3,color,.33)
     circle(x,y,radius*.81,color)
-    if (!mini && power>.92) {
+    if (!mini && (row.starred||row.goal||power>.92)) {
       const n=radius*3.4
       line([x-n,y],[x+n,y],.6,color+'86')
       line([x,y-n],[x,y+n],.65,color+'86')
@@ -171,7 +173,7 @@ export function renderSky(canvas, rows, state, tint) {
     c.lineWidth=1.2
     circle(300,300,62,'#101014')
     circle(300,300,62,'#ffffff1c',false)
-    label(String(state.year),300,289,32,'#fafafa',650)
+    label(state.until||String(state.year),300,289,state.until?26:32,state.until?gold:'#fafafa',650)
     label('共 '+rows.length+' 条记忆',300,321,14,'#b1b1b8')
   }
   if (month) {
