@@ -40,7 +40,7 @@ test('DSH 已安装版本的 Typert @Remote 绑定和所有者权限',{skip:!exi
     const service=new Service(new Context())
     assert.equal(service.typertRemote.namespace,'memoryOrbitHost')
     assert.equal(remoteMethods(service).length,1)
-    assert.deepEqual(Object.keys(handlers),['session/event','agent/created'])
+    assert.deepEqual(Object.keys(handlers),['session/event','agent/pre-step','agent/created'])
     await assert.rejects(service.call('read',{}),/仅限/)
     const owner={ctx:{invocation:{peer:{principal:{kind:'owner'}}}}}
     assert.equal((await Service.prototype.call.call(owner,'read',{})).scope,'personal')

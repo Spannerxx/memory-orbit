@@ -34,5 +34,10 @@ export async function apply(ctx) {
   ctx.on('session/event',(session,event)=>{
     try { host.observe(session,event)?.catch(warn) } catch (error) { warn(error) }
   })
+  ctx.on('agent/pre-step',async (payload,next)=>{
+    const decision=await next()
+    try {return host.beforeStep(payload,decision)}
+    catch {ctx.logger.warn('memory-orbit: skipped recall');return decision}
+  })
   ctx.on('agent/created',async payload=>{ await host.recall(payload).catch(warn) })
 }

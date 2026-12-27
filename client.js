@@ -336,6 +336,109 @@ function fusedTopic(group,index){
 
 
 
+// Sparse local vectors. Aliases share a dimension; literal words and CJK
+// bigrams keep identifiers searchable without a remote embeddings service.
+const concepts=[
+  '插件 扩展 插件包 plugin extension','部署 安装 装机 install deployment','卸载 移除 uninstall',
+  '报错 故障 异常 排错 排查 调试 debug error troubleshooting','备份 备份包 backup','恢复 还原 restore',
+  '预算 经费 费用 成本 花费 多少钱 开销 budget cost','进度 进展 状态 到哪了 progress status',
+  '截止日期 交付日期 什么时候交付 期限 工期 deadline','任务 待办 代办 todo task','规划 计划 安排 plan',
+  '偏好 喜好 喜欢 习惯 prefer preference','决策 决定 选定 定下来 decision','记忆 记住 回忆 memory',
+  '会议 开会 例会 meeting','对话 会话 聊天 chat session','大模型 语言模型 llm','智能体 agent',
+  '界面 交互 页面 ui','检索 搜索 查找 search','数据治理 元数据管理 data-governance',
+  '网络 联网 连不上 连接 network','内存 ram','版本 发布 release','仓库 代码库 repo repository',
+  '汽车 车辆 整车 vehicle','发动机 引擎 engine','变速箱 变速器 transmission','动力总成 动力系统 powertrain',
+  '标定 校准 calibration','验证 测试 试验 test validation','电池 动力电池 battery',
+  '旅行 出行 旅游 行程 travel trip','住宿 酒店 宾馆 hotel','出差 差旅','运动 锻炼 健身 exercise',
+  '睡眠 休息 睡觉 sleep','骑行 自行车 骑车 cycling','跑步 慢跑 running','照片 相片 摄影 photo'
+].map(s=>s.split(' '))
+const stopTerms=new Set('之前 以前 怎么 如何 帮我 我们 这个 那个 现在 记得 继续 一下 一些 什么 还有 一个 那些 的是 你能 需要 是否 已经 可以 你说 我想 请问 今天 相关 内容 告诉 上次 最近 问题 想看'.split(' '))
+function features(text){
+  const clean=text.normalize('NFKC').toLowerCase()
+  const tokens=new Set(clean.match(/[a-z0-9_][a-z0-9_.-]+/g)||[])
+  const parts=clean.match(/[\u3400-\u9fff]+/g)||[]
+  for(const s of parts)for(let i=1;i<s.length;i++){
+    const key=s.slice(i-1,i+1)
+    if(!stopTerms.has(key))tokens.add(key)
+  }
+  for(const names of concepts){
+    if(names.some(n=>/^[a-z]/.test(n)?tokens.has(n):clean.includes(n)))tokens.add('@'+names[0])
+  }
+  return tokens
+}
+function memoryWeight(r,now=Date.now()){
+  const age=Math.max(0,now-Math.max(r.at,r.lastSeen||0))/86400000
+  return .4+.6*Math.pow(.5,age/90)+(r.starred?.42:0)+(r.goal?.2:0)+Math.min(.25,Math.log1p(r.views||0)*.065)
+}
+function buildSearch(rows){
+  const docs=rows.filter(r=>!r.deleted&&!r.vault)
+  const postings=new Map(),texts=[]
+  docs.forEach((r,i)=>{
+    const text=searchable(r)
+    texts.push(text)
+    const prominent=features([r.title,r.project,r.person,r.event,r.analysis?.topic,r.analysis?.summary].filter(Boolean).join(' '))
+    for(const term of features(text)){
+      if(!postings.has(term))postings.set(term,[])
+      postings.get(term).push([i,prominent.has(term)?1:.7])
+    }
+  })
+  return (query,{recall=false,now=Date.now()}={})=>{
+    const q=query.trim().toLowerCase().slice(0,360)
+    if(!q)return recall?[]:docs.map(row=>({row,score:1,reason:''}))
+    const terms=features(q),scores=new Map()
+    let total=0
+    for(const t of terms){
+      const list=postings.get(t)||[]
+      const weight=(t.startsWith('@')?3:1)*(1+Math.log((docs.length+1)/(list.length+1)))
+      total+=weight
+      for(const [i,b] of list){
+        if(!scores.has(i))scores.set(i,{n:0,overlap:0,reason:'',concept:false})
+        const v=scores.get(i)
+        v.n++;v.overlap+=weight*b
+        if(t.startsWith('@')){v.reason=t.slice(1);v.concept=true}
+        else if(!v.reason)v.reason=t
+      }
+    }
+    const words=q.split(/\s+/)
+    const hits=[]
+    docs.forEach((row,i)=>{
+      const v=scores.get(i)
+      const exact=words.every(t=>texts[i].includes(t))
+      const coverage=(v?.overlap||0)/Math.max(total,1)
+      if(!exact&&!(v&&(v.concept||v.n>=2&&coverage>=.16)))return
+      if(recall&&(!terms.size||(!exact&&!v?.concept&&coverage<.25)))return
+      const score=((exact?1:0)+coverage+(v?.concept?.38:0))*(.7+.3*memoryWeight(row,now))
+      hits.push({row,score,reason:exact?'原文匹配':'关联词 · '+v.reason})
+    })
+    return hits.sort((a,b)=>b.score-a.score||b.row.at-a.row.at)
+  }
+}
+
+function safeRecall(rows,sessionId){
+  const available=rows.filter(r=>!r.private&&!r.vault&&!r.deleted)
+  const skip=new Set()
+  for(const c of relationIndex(available).conflicts.values()){
+    if(!c.choice||c.choice==='newer')skip.add(c.old.row.id)
+    if(!c.choice||c.choice==='older')skip.add(c.current.row.id)
+  }
+  return available.filter(r=>r.session!==sessionId&&!skip.has(r.id)&&
+    !/-----BEGIN .*PRIVATE KEY|(?:密码|密钥|api[_ -]?key|password|token)\s*[:=：]|\b(?:sk-|ghp_|github_pat_)\S{10,}/i.test(r.body+' '+r.title))
+}
+function recallMatches(rows,query){
+  const result=[],seen=new Set()
+  for(const {row} of buildSearch(rows)(query,{recall:true})){
+    const abstract=(row.analysis?.summary||row.body.split('\n\nDSH 回复摘录')[0]).trim().slice(0,260)
+    if(!abstract||seen.has(abstract))continue
+    seen.add(abstract)
+    result.push({title:row.title,at:row.at,abstract})
+    if(result.length===3)break
+  }
+  return result
+}
+
+
+
+
 function networkView(index,view,controls,ui){
   const {esc,button,choice,ico}=ui
   const groups=index.groups
@@ -647,6 +750,7 @@ function renderSky(canvas, rows, state, tint) {
 
 
 
+
 const glyphs={
   plus:'M12 5v14M5 12h14', close:'M6 6l12 12M18 6 6 18',
   search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5',
@@ -780,7 +884,8 @@ function mountOrbit(host, api, css, logo) {
       return
     }
     const global=data.scope==='all'
-    const raw=filterRows(data.rows,{...state,tag:''})
+    const ranked=state.related&&state.search?buildSearch(data.rows)(state.search).map(x=>x.row):data.rows
+    const raw=filterRows(ranked,{...state,search:state.related?'':state.search,tag:''}).sort((a,b)=>b.at-a.at)
     const base=merged?clusters(raw):raw
     const tagged=rows=>state.tag?rows.filter(r=>r[state.field]===state.tag):rows
     filtered=tagged(base)
@@ -905,6 +1010,7 @@ function mountOrbit(host, api, css, logo) {
   function detail(row) {
     if(!row)return
     active=row
+    if(!api.demo)void api.call('visit',{scope:data.scope,id:row.id}).catch(()=>{})
     const date=new Date(row.at)
     const peers=filtered.find(r=>r.id===row.id||r.similar?.includes(row.id))
     const sources=peers?.similar?.length?data.rows.filter(r=>r.id!==row.id&&(r.id===peers.id||peers.similar.includes(r.id))):[]
@@ -924,14 +1030,18 @@ function mountOrbit(host, api, css, logo) {
         ${button('star',row.starred?'取消收藏':'收藏记忆',ico('star'),'round'+(row.starred?' on':''),`data-id="${esc(row.id)}"`)}
         ${row.kind==='fact'?button('reflect','补写感想','补写感想','primary push'):''}</div>`)
   }
+  let searchIndex,semantic=true
   function searchBox() {
-    show('搜索记忆',`<input type="search" aria-label="搜索所有年份" id="query" placeholder="搜索标题、内容、工作区、项目、人物或日期" maxlength="120" value="${esc(state.search)}" autofocus><div id="matches"></div>`)
+    searchIndex=buildSearch(data.rows)
+    show('搜索记忆',`<input type="search" aria-label="搜索所有年份" id="query" placeholder="搜索标题、内容、工作区、项目、人物或日期" maxlength="120" value="${esc(state.search)}" autofocus><div id="searchMode" class="actions"></div><div id="matches"></div>`)
     matches()
   }
   function matches() {
     const query=$('#query').value.trim().toLowerCase()
-    const found=data.rows.filter(r=>query.split(/\s+/).every(w=>searchable(r).includes(w)))
-    $('#matches').innerHTML=`<div class="row searchCount">${found.length} 条结果${button('applySearch','在星盘中筛选','筛选当前时段','link')}</div>`+found.slice(0,60).map(r=>button('open',r.title,`<i class="point ${r.kind}"></i><span>${esc(r.title)}</span><time>${dayKey(new Date(r.at))}</time>`,'match',`data-id="${esc(r.id)}"`)).join('')+(found.length>60?'<p>仅列出前 60 条，请细化关键词。</p>':'')
+    $('#searchMode').innerHTML=button('semantic','切换关联搜索',semantic?'关联搜索已开启':'仅按原文搜索',semantic?'link':'secondary')+'<small>本机检索 · 全部年份</small>'
+    const results=semantic?searchIndex(query):data.rows.filter(r=>query.split(/\s+/).every(w=>searchable(r).includes(w))).map(row=>({row,reason:''}))
+    const found=results.map(x=>x.row)
+    $('#matches').innerHTML=`<div class="row searchCount">${found.length} 条结果${button('applySearch','在星盘中筛选','筛选当前时段','link')}</div>`+found.slice(0,60).map((r,i)=>button('open',r.title,`<i class="point ${r.kind}"></i><span>${esc(r.title)}</span><small>${esc(results[i].reason)}</small><time>${dayKey(new Date(r.at))}</time>`,'match',`data-id="${esc(r.id)}"`)).join('')+(found.length>60?'<p>仅列出前 60 条，请细化关键词。</p>':'')
   }
   function settings() {
     if(data.scope==='all'){
@@ -953,6 +1063,7 @@ function mountOrbit(host, api, css, logo) {
       ${enabled?`<div class="syncInfo">会话生成 ${data.rows.filter(r=>r.session).length} 条 · 手写 ${data.rows.filter(r=>!r.session).length} 条
         ${data.sync?`<br>最近同步 · 已扫描 ${data.sync.scanned}/${data.sync.total} 个会话，新增 ${data.sync.added} 条，失败 ${data.sync.failed} 项`:''}</div>`:''}
       <form id="settings">${[['capture','从会话自动生成记忆','打开工作区时补录历史，新对话完成后自动追加。只在本机提取问题和回复片段，按关键词分类。重新开启会补录关闭期间的会话。'],['recall','新会话引用收藏','将本工作区最近 3 条收藏的标题和内容节选加入新会话。发送消息时，所选模型会收到这些内容。']].map(([key,name,desc])=>`<label class="setting"><span><b>${name}</b><small>${desc}</small></span><input type="checkbox" name="${key}" ${data.settings[key]?'checked':''} ${enabled?'':'disabled'}></label>`).join('')}
+      ${enabled?`<label class="setting"><span><b>按提问自动召回</b><small>每次提问时，最多将 3 条同工作区的相关历史会话提供给 ${esc(data.model||'当前无可用模型')}。排除手写、手改、私密和有待确认冲突的记忆。切换模型后暂停。</small></span><input type="checkbox" name="smart" ${data.settings.smartModel&&data.settings.smartModel===data.model?'checked':''} ${data.model?'':'disabled'}></label>`:''}
       ${enabled?`<label class="setting"><span><b>AI 提炼事实、观点、偏好和决策</b>
       <small>${data.model?'开启后会把本工作区 '+pending+' 条待处理的会话摘录及后续新摘录分批发送给 '+esc(data.model)+'，可能产生模型费用。手写内容不发送。':'当前没有可用的 DSH 默认模型。'}</small>
       ${aiError?`<small class="warn">${esc(aiError)}</small>`:''}</span>
@@ -1088,7 +1199,8 @@ function mountOrbit(host, api, css, logo) {
       case 'merge':merged=!merged;break
       case 'category':state.category=state.category===value?'':value;break
       case 'search':return searchBox()
-      case 'applySearch':view.enabled=false;state.search=$('#query').value.trim();dialog.close();break
+      case 'semantic':semantic=!semantic;return matches()
+      case 'applySearch':view.enabled=false;state.search=$('#query').value.trim();state.related=semantic;dialog.close();break
       case 'new':return editor()
       case 'edit':return editor(active)
       case 'reflect':return editor(null,active)
@@ -1125,7 +1237,7 @@ function mountOrbit(host, api, css, logo) {
     if(busy)return
     const input=Object.fromEntries(new FormData(e.target))
     if(e.target.id==='settings') {
-      void change('settings',{capture:!!input.capture,recall:!!input.recall,aiModel:input.capture&&input.ai?data.model:''},'设置已保存')
+      void change('settings',{capture:!!input.capture,recall:!!input.recall,smartModel:input.smart?data.model:'',aiModel:input.capture&&input.ai?data.model:''},'设置已保存')
       return
     }
     try {

@@ -1,3 +1,4 @@
+import {buildSearch,memoryWeight} from './retrieval.js'
 import {networkView} from './network.js'
 import {relationIndex} from './relations.js'
 import {clusters, searchable, dayKey, filterRows, fields, kinds, groups, summary, normalize, insightDraft, pad} from './model.js'
@@ -136,7 +137,8 @@ export function mountOrbit(host, api, css, logo) {
       return
     }
     const global=data.scope==='all'
-    const raw=filterRows(data.rows,{...state,tag:''})
+    const ranked=state.related&&state.search?buildSearch(data.rows)(state.search).map(x=>x.row):data.rows
+    const raw=filterRows(ranked,{...state,search:state.related?'':state.search,tag:''}).sort((a,b)=>b.at-a.at)
     const base=merged?clusters(raw):raw
     const tagged=rows=>state.tag?rows.filter(r=>r[state.field]===state.tag):rows
     filtered=tagged(base)
@@ -261,6 +263,7 @@ export function mountOrbit(host, api, css, logo) {
   function detail(row) {
     if(!row)return
     active=row
+    if(!api.demo)void api.call('visit',{scope:data.scope,id:row.id}).catch(()=>{})
     const date=new Date(row.at)
     const peers=filtered.find(r=>r.id===row.id||r.similar?.includes(row.id))
     const sources=peers?.similar?.length?data.rows.filter(r=>r.id!==row.id&&(r.id===peers.id||peers.similar.includes(r.id))):[]
@@ -280,14 +283,18 @@ export function mountOrbit(host, api, css, logo) {
         ${button('star',row.starred?'取消收藏':'收藏记忆',ico('star'),'round'+(row.starred?' on':''),`data-id="${esc(row.id)}"`)}
         ${row.kind==='fact'?button('reflect','补写感想','补写感想','primary push'):''}</div>`)
   }
+  let searchIndex,semantic=true
   function searchBox() {
-    show('搜索记忆',`<input type="search" aria-label="搜索所有年份" id="query" placeholder="搜索标题、内容、工作区、项目、人物或日期" maxlength="120" value="${esc(state.search)}" autofocus><div id="matches"></div>`)
+    searchIndex=buildSearch(data.rows)
+    show('搜索记忆',`<input type="search" aria-label="搜索所有年份" id="query" placeholder="搜索标题、内容、工作区、项目、人物或日期" maxlength="120" value="${esc(state.search)}" autofocus><div id="searchMode" class="actions"></div><div id="matches"></div>`)
     matches()
   }
   function matches() {
     const query=$('#query').value.trim().toLowerCase()
-    const found=data.rows.filter(r=>query.split(/\s+/).every(w=>searchable(r).includes(w)))
-    $('#matches').innerHTML=`<div class="row searchCount">${found.length} 条结果${button('applySearch','在星盘中筛选','筛选当前时段','link')}</div>`+found.slice(0,60).map(r=>button('open',r.title,`<i class="point ${r.kind}"></i><span>${esc(r.title)}</span><time>${dayKey(new Date(r.at))}</time>`,'match',`data-id="${esc(r.id)}"`)).join('')+(found.length>60?'<p>仅列出前 60 条，请细化关键词。</p>':'')
+    $('#searchMode').innerHTML=button('semantic','切换关联搜索',semantic?'关联搜索已开启':'仅按原文搜索',semantic?'link':'secondary')+'<small>本机检索 · 全部年份</small>'
+    const results=semantic?searchIndex(query):data.rows.filter(r=>query.split(/\s+/).every(w=>searchable(r).includes(w))).map(row=>({row,reason:''}))
+    const found=results.map(x=>x.row)
+    $('#matches').innerHTML=`<div class="row searchCount">${found.length} 条结果${button('applySearch','在星盘中筛选','筛选当前时段','link')}</div>`+found.slice(0,60).map((r,i)=>button('open',r.title,`<i class="point ${r.kind}"></i><span>${esc(r.title)}</span><small>${esc(results[i].reason)}</small><time>${dayKey(new Date(r.at))}</time>`,'match',`data-id="${esc(r.id)}"`)).join('')+(found.length>60?'<p>仅列出前 60 条，请细化关键词。</p>':'')
   }
   function settings() {
     if(data.scope==='all'){
@@ -309,6 +316,7 @@ export function mountOrbit(host, api, css, logo) {
       ${enabled?`<div class="syncInfo">会话生成 ${data.rows.filter(r=>r.session).length} 条 · 手写 ${data.rows.filter(r=>!r.session).length} 条
         ${data.sync?`<br>最近同步 · 已扫描 ${data.sync.scanned}/${data.sync.total} 个会话，新增 ${data.sync.added} 条，失败 ${data.sync.failed} 项`:''}</div>`:''}
       <form id="settings">${[['capture','从会话自动生成记忆','打开工作区时补录历史，新对话完成后自动追加。只在本机提取问题和回复片段，按关键词分类。重新开启会补录关闭期间的会话。'],['recall','新会话引用收藏','将本工作区最近 3 条收藏的标题和内容节选加入新会话。发送消息时，所选模型会收到这些内容。']].map(([key,name,desc])=>`<label class="setting"><span><b>${name}</b><small>${desc}</small></span><input type="checkbox" name="${key}" ${data.settings[key]?'checked':''} ${enabled?'':'disabled'}></label>`).join('')}
+      ${enabled?`<label class="setting"><span><b>按提问自动召回</b><small>每次提问时，最多将 3 条同工作区的相关历史会话提供给 ${esc(data.model||'当前无可用模型')}。排除手写、手改、私密和有待确认冲突的记忆。切换模型后暂停。</small></span><input type="checkbox" name="smart" ${data.settings.smartModel&&data.settings.smartModel===data.model?'checked':''} ${data.model?'':'disabled'}></label>`:''}
       ${enabled?`<label class="setting"><span><b>AI 提炼事实、观点、偏好和决策</b>
       <small>${data.model?'开启后会把本工作区 '+pending+' 条待处理的会话摘录及后续新摘录分批发送给 '+esc(data.model)+'，可能产生模型费用。手写内容不发送。':'当前没有可用的 DSH 默认模型。'}</small>
       ${aiError?`<small class="warn">${esc(aiError)}</small>`:''}</span>
@@ -444,7 +452,8 @@ export function mountOrbit(host, api, css, logo) {
       case 'merge':merged=!merged;break
       case 'category':state.category=state.category===value?'':value;break
       case 'search':return searchBox()
-      case 'applySearch':view.enabled=false;state.search=$('#query').value.trim();dialog.close();break
+      case 'semantic':semantic=!semantic;return matches()
+      case 'applySearch':view.enabled=false;state.search=$('#query').value.trim();state.related=semantic;dialog.close();break
       case 'new':return editor()
       case 'edit':return editor(active)
       case 'reflect':return editor(null,active)
@@ -481,7 +490,7 @@ export function mountOrbit(host, api, css, logo) {
     if(busy)return
     const input=Object.fromEntries(new FormData(e.target))
     if(e.target.id==='settings') {
-      void change('settings',{capture:!!input.capture,recall:!!input.recall,aiModel:input.capture&&input.ai?data.model:''},'设置已保存')
+      void change('settings',{capture:!!input.capture,recall:!!input.recall,smartModel:input.smart?data.model:'',aiModel:input.capture&&input.ai?data.model:''},'设置已保存')
       return
     }
     try {
