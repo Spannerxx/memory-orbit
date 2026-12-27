@@ -1,3 +1,4 @@
+import {reviewView,reviewRange} from './review.js'
 import {buildSearch,memoryWeight} from './retrieval.js'
 import {networkView} from './network.js'
 import {relationIndex} from './relations.js'
@@ -51,6 +52,7 @@ export function mountOrbit(host, api, css, logo) {
   }
   const newView=()=>({enabled:false,anchor:'',group:'',section:'fusion',page:0})
   let view=newView(),graph,graphData
+  const journal={enabled:false,anchor:Date.now(),range:'month',tab:'report'}
   function relationships(){
     if(graphData!==data){
       graph=relationIndex(data.rows)
@@ -59,6 +61,7 @@ export function mountOrbit(host, api, css, logo) {
     return graph
   }
   function selectTopic(topic,section='fusion',anchor){
+    journal.enabled=false
     view={enabled:true,group:topic?.id||'',anchor:anchor||topic?.rows.at(-1).id||'',section,page:0}
     if(anchor&&topic)view.page=Math.floor((topic.rows.length-1-topic.rows.findIndex(r=>r.id===anchor))/8)
     dialog.close()
@@ -107,7 +110,7 @@ export function mountOrbit(host, api, css, logo) {
       const next=await api.call(action,{scope:data.scope,...payload})
       if(stopped)return
       data=next
-      if(payload.note){view=newView();reset();focusDate(payload.note.at)}
+      if(payload.note){journal.enabled=false;view=newView();reset();focusDate(payload.note.at)}
       dialog.close()
       render(action==='star'||action==='settings'||action==='review')
       if(message) toast(message)
@@ -128,7 +131,14 @@ export function mountOrbit(host, api, css, logo) {
     $('#spaces').innerHTML=`<label class="scope" title="${esc(current.path||current.title)}">${ico('folder',17)}
       <span>${esc(current.title)}</span>${ico('down',14)}
       <select aria-label="切换工作区" id="scope">${data.spaces.map(s=>`<option value="${esc(s.id)}" ${s.id===data.scope?'selected':''}>${esc(s.title)}${s.path?' · '+esc(s.path):''}</option>`).join('')}</select></label>`
-    const switches=`<div class="switch modes">${choice('view','year',!view.enabled&&!state.month,'全年')}${choice('view','month',!view.enabled&&!!state.month,'月份')}${choice('view','network',view.enabled,'关系')}</div>`
+    const switches=`<div class="switch modes">${choice('view','year',!journal.enabled&&!view.enabled&&!state.month,'全年')}${choice('view','month',!journal.enabled&&!view.enabled&&!!state.month,'月份')}${choice('view','network',view.enabled,'关系')}${choice('view','journal',journal.enabled,'回顾')}</div>`
+    if(journal.enabled){
+      resize.disconnect()
+      $('main').innerHTML=reviewView(data,journal,switches,{esc,button,choice,ico})
+      $('.feed').scrollTop=scroll||0
+      $('.app').scrollTop=page
+      return
+    }
     if(view.enabled){
       resize.disconnect()
       $('main').innerHTML=networkView(relationships(),view,switches,{esc,button,choice,ico})
@@ -260,6 +270,13 @@ export function mountOrbit(host, api, css, logo) {
       <div class="row foot"><label class="check"><input name="starred" type="checkbox" ${row?.starred?'checked':''}>收藏记忆</label><button class="primary">保存记忆</button></div>
     </form>`)
   }
+  function goalEditor(row){
+    active=row
+    show('长期目标',`<h3>${esc(row.title)}</h3><form id="goal">
+      <label>完成度（0–100%）<input name="progress" type="number" min="0" max="100" required value="${row.goal?.progress||0}"></label>
+      <label>截止日期（可选）<input type="date" name="due" value="${esc(row.goal?.due)}"></label>
+      <div class="actions foot">${row.goal?button('untrack','停止跟踪','停止跟踪','secondary'):''}<button class="primary push">保存目标</button></div></form>`)
+  }
   function detail(row) {
     if(!row)return
     active=row
@@ -273,6 +290,7 @@ export function mountOrbit(host, api, css, logo) {
       ${row.workspace?`<small>${esc(row.workspace)}</small>`:''}
       ${row.analysis?`<div class="quote">AI · ${esc(row.analysis.summary)}</div>`:''}
       <p class="body">${esc(row.body)}</p><div class="tags">${tagLine(row)}</div>
+      ${button('goal',row.goal?'更新目标':'设为目标',row.goal?'目标进度 · '+row.goal.progress+'%':'设为目标','link',`data-id="${esc(row.id)}"`)}
       ${button('connections','查看记忆关系','查看记忆关系'+ico('next',14),'related',`data-id="${esc(row.id)}"`)}
       ${related.map(r=>button('open',r.title,esc(kinds[r.kind]+' · '+r.title)+ico('next',16),'related',`data-id="${esc(r.id)}"`)).join('')}
       ${row.session?button('source','打开原会话','打开原会话'+ico('expand',14),'link'):''}
@@ -432,6 +450,15 @@ export function mountOrbit(host, api, css, logo) {
     if(act==='reload')return read(data?.scope)
     if(!data)return
     switch(act) {
+      case 'reviewTab':journal.tab=value;return render()
+      case 'range':journal.range=value;journal.tab='report';return render()
+      case 'calendar':journal.anchor=Number(value);journal.range='day';journal.tab='report';return render()
+      case 'today':journal.anchor=Date.now();journal.range='day';journal.tab='report';return render()
+      case 'periodBack':case 'periodNext':
+        journal.anchor=+reviewRange(journal.anchor,journal.range,act==='periodNext'?1:-1).from
+        journal.tab='report';return render()
+      case 'goal':return goalEditor(row)
+      case 'untrack':return change('goal',{id:active.id,version:active.version,goal:null},'已停止跟踪，记忆保留')
       case 'connections':{
         const links=relationships().lookup.get(row.id)
         return selectTopic(links.find(t=>t.id===view.group)||links[0],'fusion',row.id)
@@ -453,7 +480,7 @@ export function mountOrbit(host, api, css, logo) {
       case 'category':state.category=state.category===value?'':value;break
       case 'search':return searchBox()
       case 'semantic':semantic=!semantic;return matches()
-      case 'applySearch':view.enabled=false;state.search=$('#query').value.trim();state.related=semantic;dialog.close();break
+      case 'applySearch':journal.enabled=false;view.enabled=false;state.search=$('#query').value.trim();state.related=semantic;dialog.close();break
       case 'new':return editor()
       case 'edit':return editor(active)
       case 'reflect':return editor(null,active)
@@ -465,7 +492,8 @@ export function mountOrbit(host, api, css, logo) {
       case 'wholeMonth':state.day=0;break
       case 'view':
         view.enabled=value==='network'
-        if(view.enabled)return render()
+        journal.enabled=value==='journal'
+        if(view.enabled||journal.enabled)return render()
         state.day=0;state.month=value==='month'?(state.month||new Date(filtered[0]?.at??Date.now()).getMonth()+1):0;break
       case 'prev':case 'next':shift(act==='next'?1:-1);break
       case 'sourceFilter':state.source=value;state.tag='';break
@@ -489,6 +517,10 @@ export function mountOrbit(host, api, css, logo) {
     e.preventDefault()
     if(busy)return
     const input=Object.fromEntries(new FormData(e.target))
+    if(e.target.id==='goal'){
+      void change('goal',{id:active.id,version:active.version,goal:{progress:Number(input.progress),due:input.due||''}},'目标已更新')
+      return
+    }
     if(e.target.id==='settings') {
       void change('settings',{capture:!!input.capture,recall:!!input.recall,smartModel:input.smart?data.model:'',aiModel:input.capture&&input.ai?data.model:''},'设置已保存')
       return

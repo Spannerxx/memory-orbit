@@ -41,6 +41,7 @@ const demo={demo:true,async call(action,payload){
   if(action==='create') rows.push({...payload.note,id:'new-'+serial++,parent:payload.parent})
   if(action==='edit') Object.assign(row,payload.note,{reviews:[],version:'revision-'+serial++})
   if(action==='delete') rows=rows.filter(r=>r!==row)
+  if(action==='goal')row.goal=parseGoal(payload.goal)
   if(action==='star') row.starred=!row.starred
   return {rows:rows.sort((a,b)=>b.at-a.at),scope:'sample',spaces:[{id:'sample',title:'个人空间'}],settings:defaults}
 }}

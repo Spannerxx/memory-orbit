@@ -240,3 +240,25 @@ input[type=checkbox]{accent-color:var(--gold);width:17px;height:17px;flex:none}
 .digest{font-size:13px;line-height:1.8;color:#ece5d7;background:linear-gradient(105deg,#ffae3413,transparent);border-left:2px solid #ffb03999;padding:8px 12px;margin:12px 0 5px}
 .sun{translate:-50% -10px}
 .sun i{margin:0 0 4px}
+.ranges button{min-width:48px;padding:4px 12px}
+.reviewVisual{gap:14px}
+.reviewNav{gap:8px;font-size:13px}
+.reviewNav .on{font-size:12px;padding:4px 8px}
+.calendar{width:min(100%,520px);margin:auto 0}
+.calGrid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:16px;text-align:center}
+.calDay{height:clamp(30px,5cqh,52px);padding:0;background:rgb(255 169 44 / var(--amount));border:1px solid #ffffff07;font-variant-numeric:tabular-nums}
+.calDay.has{color:#ffe3ad;font-weight:600}
+.calDay.selected{border-color:#ffb03978}
+.reviewAside .switch{margin-top:0}
+.reviewAside .switch button{min-width:0;white-space:nowrap;padding-inline:0;font-size:12px}
+.reviewAside .switch button:last-child{flex:1.6}
+.reviewGroup{padding:12px;background:#18181d;margin-bottom:12px;border-radius:15px}
+.reviewGroup summary{cursor:pointer;overflow-wrap:anywhere;color:#f9c47b}
+.reviewGroup summary+small,.reviewGroup h3{display:block;margin-top:10px}
+.reviewAside .hint{margin-bottom:18px}
+.reportRow span{color:#a9a9b1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.reportRow>*{max-width:100%;overflow-wrap:anywhere}
+.reviewAside progress{width:100%;height:6px;accent-color:var(--gold)}
+.quiet{padding:32px 15px;text-align:center}
+.match small{white-space:nowrap}
+@container orbit (max-width:980px){.controls{gap:6px}.modes button{min-width:46px;padding:5px 9px}.calendar{padding:14px}.reviewNav{gap:3px}}

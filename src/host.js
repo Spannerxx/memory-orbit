@@ -2,7 +2,7 @@ import {relationIndex,reviewLabels,reviewedNote} from './relations.js'
 import {safeRecall,recallMatches} from './retrieval.js'
 import {randomUUID} from 'node:crypto'
 import {autoId,collectTurn,ordinary,replay} from './history.js'
-import {normalize,defaults} from './model.js'
+import {normalize,defaults,parseGoal} from './model.js'
 import {cleanAnalysis,describe,failureHint} from './enrich.js'
 
 const prefs=value=>({capture:value?.capture===true,recall:value?.recall===true,
@@ -14,7 +14,7 @@ const record=value=>{
   if(value.deleted===true)return {id,scope,version,deleted:true}
   return {...normalize(value),scope,id,version,session:value.session||'',parent:value.parent||'',
     edited:value.edited===true,analysis:cleanAnalysis(value.analysis),
-    views:Number.isSafeInteger(value.views)?value.views:0,lastSeen:Number.isSafeInteger(value.lastSeen)?value.lastSeen:0,
+    goal:parseGoal(value.goal),views:Number.isSafeInteger(value.views)?value.views:0,lastSeen:Number.isSafeInteger(value.lastSeen)?value.lastSeen:0,
     contentVersion:value.contentVersion||version,
     reviews:Array.isArray(value.reviews)?value.reviews.filter(x=>x&&typeof x.other==='string'&&typeof x.field==='string'&&typeof x.stamp==='string'&&Object.hasOwn(reviewLabels,x.choice)):[]}
 }
@@ -57,7 +57,7 @@ export function createHost(domain,registry,persistence,model) {
     const previous=notes.get(id),version=randomUUID()
     const keep=preserve&&previous&&input.id===id&&input.version===previous.version
     await notes.put(id,{...normalize(input),scope,id,version,session,parent,edited,analysis,
-      views:previous?.views||0,lastSeen:previous?.lastSeen||0,
+      goal:previous?.goal||null,views:previous?.views||0,lastSeen:previous?.lastSeen||0,
       contentVersion:keep?(previous.contentVersion||previous.version):version,reviews:keep?previous.reviews:[]})
     changed()
   }
@@ -191,6 +191,11 @@ export function createHost(domain,registry,persistence,model) {
         if(payload.sync===true&&(global||space.path))synchronize(scope)
         const catalog=[{id:'all',title:'全局记忆',path:''},...spaces]
         if(!jobs.size&&!aiJobs.size&&payload.revision===revision&&payload.catalog===JSON.stringify(catalog))return {unchanged:true}
+      }else if(action==='goal'){
+        const r=notes.get(payload.id)
+        if(!r||r.deleted||r.vault||r.version!==payload.version||(!global&&r.scope!==scope))throw Error('记忆已变更，请刷新后重试')
+        await notes.put(r.id,{...r,goal:parseGoal(payload.goal),version:randomUUID()})
+        changed()
       }else if(action==='visit'){
         const r=notes.get(payload.id)
         if(!r||r.deleted||r.vault||(!global&&r.scope!==scope))return {ok:false}

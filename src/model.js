@@ -98,3 +98,11 @@ export function clusters(rows) {
   }
   return out
 }
+
+export function parseGoal(value){
+  if(!value)return null
+  const {progress,due}=value
+  if(!Number.isInteger(progress)||progress<0||progress>100||typeof due!=='string'||
+    (due&&(!/^\d{4}-\d{2}-\d{2}$/.test(due)||dayKey(new Date(due+'T12:00:00'))!==due)))throw Error('目标进度或截止日期无效')
+  return {progress,due}
+}
