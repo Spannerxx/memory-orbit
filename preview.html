@@ -1564,6 +1564,13 @@ function mountOrbit(host, api, css, logo) {
     turnDial(step)
   },{passive:false,signal:events.signal})
   on(root,'keydown',e=>{
+    // Chromium consumes Escape to clear a native search field first.
+    if(dialog.open&&e.target.id==='query'&&e.key==='Escape'&&!e.isComposing&&e.keyCode!==229){
+      e.preventDefault()
+      e.stopPropagation()
+      dialog.close()
+      return
+    }
     if(view.enabled||!state.month||dialog.open||busy||switching||!e.target.matches('.sky'))return
     const step={ArrowRight:1,ArrowLeft:-1,ArrowUp:-1,ArrowDown:1}[e.key]
     if(step){e.preventDefault();turnDial(step)}

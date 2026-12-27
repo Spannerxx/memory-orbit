@@ -46,6 +46,7 @@ try{
     await page.locator('#query').fill('星盘')
     await page.locator('#matches .match').first().waitFor()
     await page.keyboard.press('Escape')
+    await page.locator('dialog').waitFor({state:'hidden'})
     await view('network').click()
     await page.locator('.orbitGraph').waitFor()
     await view('journal').click()

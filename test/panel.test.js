@@ -25,6 +25,9 @@ function demo(width) {
     devicePixelRatio:2,setTimeout(fn){timers.set(++timer,fn);return timer},clearTimeout(id){timers.delete(id)}
   })
   return {get,timers,
+    escape(isComposing=false){
+      listeners.keydown({key:'Escape',target:{id:'query'},isComposing,preventDefault(){},stopPropagation(){}})
+    },
     wheel(deltaY,timeStamp,props={}){
       let prevented=false
       listeners.wheel({target:{matches:s=>s==='.sky'},deltaY,deltaX:0,timeStamp,...props,preventDefault(){prevented=true}})
@@ -173,4 +176,15 @@ test('全年回放可暂停和继续，切换至月份时清除回放',async()=>
   await click('view',{value:'month'})
   assert.equal(timers.size,0)
   assert.doesNotMatch(get('main').innerHTML,/按日回放星盘/)
+})
+
+test('中文输入法组词期间不拦截 Escape，结束后一次按键关闭搜索',async()=>{
+  const {get,click,query,escape}=demo(980)
+  await settle()
+  await click('search')
+  query('星盘')
+  escape(true)
+  assert.equal(get('dialog').open,true)
+  escape()
+  assert.equal(get('dialog').open,false)
 })
