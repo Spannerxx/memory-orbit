@@ -1,9 +1,9 @@
 {
   "name": "@local/memory-orbit",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
-  "description": "记忆星盘 · 关系星图、主题融合、记忆演化与冲突检测",
+  "description": "记忆星盘 · 会话提炼、自动召回、关系星图、目标回顾与私密备份",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
