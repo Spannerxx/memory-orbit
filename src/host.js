@@ -1,3 +1,4 @@
+import {workspaceLookup} from './workspace.js'
 import {seal,unseal,validateBox} from './vault.js'
 import {parseArchive,portableNote} from './archive.js'
 import {relationIndex,reviewLabels,reviewedNote} from './relations.js'
@@ -134,7 +135,8 @@ export function createHost(domain,registry,persistence,model) {
   // Read the shared catalogue once and only match registered, enabled roots.
   // Workspace membership is also used when the backend cannot list snapshots.
   function synchronize(target='all') {
-    const spaces=registry.list().filter(w=>(w.id===target||target==='all')&&settings(w.id).capture&&!jobs.has(w.id))
+    const registered=registry.list(),lookup=workspaceLookup(registered)
+    const spaces=registered.filter(w=>(w.id===target||target==='all')&&settings(w.id).capture&&!jobs.has(w.id))
     if(stopping||!spaces.length)return
     const catalog=Promise.resolve().then(()=>persistence?.list?.()).catch(()=>null)
     const lanes=[Promise.resolve(),Promise.resolve()]
@@ -149,10 +151,10 @@ export function createHost(domain,registry,persistence,model) {
         if(stopping||!settings(scope).capture)return
         const ids=new Set(space.sessionIds||[])
         for(const item of snapshots||[]){
-          if(item.header?.cwd===space.path&&item.header.id)ids.add(item.header.id)
+          if(lookup(item.header?.cwd)?.id===scope&&item.header.id)ids.add(item.header.id)
         }
         await replay({id:scope,path:space.path,sessionIds:[...ids]},persistence,cursors,
-          ()=>!stopping&&settings(scope).capture,(id,event,note)=>saveTurn(scope,id,event,note),report)
+          ()=>!stopping&&settings(scope).capture,(id,event,note)=>saveTurn(scope,id,event,note),report,lookup)
       }).catch(()=>{report.failed++}).finally(()=>{
         report.running=false
         jobs.delete(scope)
@@ -299,7 +301,7 @@ export function createHost(domain,registry,persistence,model) {
   function workspace(session) {
     const header=session?.header
     if(!ordinary(header))return
-    return registry.list().find(w=>w.path===header.cwd)
+    return workspaceLookup(registry.list())(header.cwd)
   }
 
   function observe(session,event) {

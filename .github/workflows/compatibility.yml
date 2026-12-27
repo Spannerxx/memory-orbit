@@ -1,0 +1,67 @@
+name: Desktop compatibility
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and check tracked bundles
+        run: |
+          node scripts/build.mjs
+          git diff --exit-code --stat -- client.js preview.html
+      - name: Node tests in Shanghai
+        env:
+          TZ: Asia/Shanghai
+        run: node --test
+      - name: Node tests with DST
+        env:
+          TZ: America/Los_Angeles
+        run: node --test
+      - name: Browser checks on desktop and narrow layouts
+        env:
+          ORBIT_TEST_TOOLS: ${{ runner.temp }}/orbit-tools
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --prefix "${{ runner.temp }}/orbit-tools" playwright-core@1.56.1
+          node scripts/browser-smoke.mjs
+
+  host:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        dsh: ['0.2.2-rc.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1']
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Extract signed DSH runtime without installing it
+        shell: pwsh
+        run: ./scripts/windows-runtime.ps1 -Version '${{ matrix.dsh }}'
+      - name: Test DSH registration and owner boundary
+        env:
+          DSH_EXPECT_VERSION: ${{ matrix.dsh }}
+        run: node --test test/dsh.test.js

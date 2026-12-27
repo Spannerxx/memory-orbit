@@ -21,7 +21,7 @@ export function archiveMarkdown(rows){
 export function parseArchive(input){
   if(typeof input!=='string'||input.length>12*1024*1024)throw Error('请选择 12 MB 以内的 JSON 备份')
   let doc
-  try{doc=JSON.parse(input)}catch{throw Error('无法解析 JSON 备份')}
+  try{doc=JSON.parse(input.replace(/^\uFEFF/,''))}catch{throw Error('无法解析 JSON 备份')}
   if(doc?.format!=='memory-orbit/1'||!Array.isArray(doc.notes)||!Array.isArray(doc.sealed)||
      doc.notes.length+doc.sealed.length>10000)throw Error('备份格式无效或超过 10000 条')
   return {notes:doc.notes.map(portableNote),sealed:doc.sealed}

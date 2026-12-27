@@ -4,9 +4,16 @@ import {openSync,existsSync,readSync,closeSync,readFileSync} from 'node:fs'
 import {registerHooks} from 'node:module'
 import {runInNewContext} from 'node:vm'
 
-const asar=process.env.DSH_ASAR||'/Applications/DeepSeek Harness.app/Contents/Resources/app.asar'
+import {join} from 'node:path'
+const candidates=process.platform==='win32'
+  ?[process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs'),process.env.ProgramFiles]
+    .filter(Boolean).flatMap(root=>['DeepSeek Harness','deepseek-harness'].map(app=>join(root,app,'resources','app.asar')))
+  :['/Applications/DeepSeek Harness.app/Contents/Resources/app.asar']
+const asar=process.env.DSH_ASAR||candidates.find(path=>existsSync(path))
+if(process.env.DSH_ASAR&&!existsSync(asar))throw Error('DSH_ASAR 路径无效')
+
 // Use only the installed, published Cordis and Typert runtime libraries, in memory.
-test('DSH 已安装版本的 Typert @Remote 绑定和所有者权限',{skip:!existsSync(asar)},async()=>{
+test('DSH 已安装版本的 Typert @Remote 绑定和所有者权限',{skip:asar?false:'未找到 DSH 应用包，请指定 DSH_ASAR'},async()=>{
   const fd=openSync(asar,'r')
   const bytes=(offset,n)=>{
     const b=Buffer.alloc(n)
@@ -16,6 +23,10 @@ test('DSH 已安装版本的 Typert @Remote 绑定和所有者权限',{skip:!exi
   const header=bytes(0,16)
   const pos=8+header.readUInt32LE(4)
   const index=JSON.parse(bytes(16,header.readUInt32LE(12)).toString())
+  const manifest=index.files['package.json']
+  const version=JSON.parse(bytes(pos+Number(manifest.offset),manifest.size)).version
+  console.log('DSH',version,process.platform,process.arch)
+  if(process.env.DSH_EXPECT_VERSION)assert.equal(version,process.env.DSH_EXPECT_VERSION)
   const libs=['dsh-typert-protocol','cordis','cosmokit','dsh-error','dsh-util-values']
   const hook=registerHooks({
     resolve(id,ctx,next){

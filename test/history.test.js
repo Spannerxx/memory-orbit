@@ -53,7 +53,7 @@ test('重复回填保留手工改动，重启后不会重建已删除的自动�
   const h=open(), r=(await sync(h)).rows[0]
   const manual=await h.call('create',{note:{...r,title:'手写'}})
   assert.equal(manual.rows.length,2)
-  await h.call('edit',{...r,note:{...r,body:'改过',at:100}})
+  await h.call('edit',{...r,note:{...r,body:'改过',at:+new Date(1970,0,2,12)}})
   const next=open()
   const {rows}=await sync(next)
   const auto=filterRows(rows,{source:'auto',year:1970,search:''})

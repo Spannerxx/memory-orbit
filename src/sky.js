@@ -45,7 +45,7 @@ export function renderSky(canvas, rows, state, tint) {
   }
   function label(s,x,y,px,color,weight=500) {
     c.fillStyle=color
-    c.font=weight+' '+px+'px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif'
+    c.font=weight+' '+px+'px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif'
     c.textAlign='center'; c.textBaseline='middle'; c.fillText(s,x,y)
   }
   const days = new Date(state.year,month,0).getDate()

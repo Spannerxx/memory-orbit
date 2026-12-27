@@ -36,10 +36,11 @@ export function mountOrbit(host, api, css, logo) {
   const $=selector=>root.querySelector(selector)
   let state=initial(), data, filtered=[], facets=[], pick, active, limit=60
   let stopped=false, busy=false, loading=false, timer, seq=0, switching=false, draftParent=''
+  const mac=/mac|iphone|ipad/i.test(globalThis.navigator?.userAgentData?.platform||globalThis.navigator?.platform||'')
   root.innerHTML=`<style>${css}</style><div class="app"><header>
     <div class="brand">${logo}<h1>记忆星盘</h1></div><div id="spaces"></div>
     <div class="tools">${api.demo?'<span class="demo">示例数据</span>':''}
-    ${button('search','搜索记忆',ico('search',17)+'<span>搜索记忆</span><kbd>⌘ K</kbd>','search')}
+    ${button('search','搜索记忆',ico('search',17)+'<span>搜索记忆</span><kbd>'+(mac?'⌘ K':'Ctrl K')+'</kbd>','search')}
     ${button('settings','记忆设置',ico('settings',19),'round')}
     ${button('new','新建记忆',ico('plus')+'<span>新建记忆</span>','primary')}</div>
     </header><main><div class="loading" role="status">正在读取记忆…</div></main>
@@ -688,7 +689,7 @@ export function mountOrbit(host, api, css, logo) {
   on(root,'pointermove',pointAt)
   on(root,'pointerout',e=>{if(e.target.matches('.sky')&&$('.tip'))$('.tip').hidden=true})
   on(window,'keydown',e=>{
-    if(data && !switching && !dialog.open && host.getClientRects().length && (e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){
+    if(data && !switching && !dialog.open && !e.altKey && !e.isComposing && host.getClientRects().length && (e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){
       e.preventDefault();searchBox()
     }
   })

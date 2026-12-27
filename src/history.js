@@ -1,3 +1,4 @@
+import {workspaceLookup} from './workspace.js'
 import {createHash} from 'node:crypto'
 
 function excerpt(message, limit) {
@@ -50,7 +51,7 @@ export function autoId(scope,session,event) {
 export const ordinary=header=>Boolean(header?.cwd && header.origin!=='subagent' && !header.delegationDepth)
 
 // Resume only at a turn boundary. A pending question may span two read batches.
-export async function replay(space,persistence,cursors,enabled,save,report) {
+export async function replay(space,persistence,cursors,enabled,save,report,lookup=workspaceLookup([space])) {
   const ids=[...new Set(space.sessionIds||[])]
   report.total=ids.length
   for(const id of ids){
@@ -58,7 +59,7 @@ export async function replay(space,persistence,cursors,enabled,save,report) {
     let reader
     try {
       reader=await persistence.open(id,'read')
-      if(!ordinary(reader.header)||reader.header.cwd!==space.path||reader.header.id!==id)continue
+      if(!ordinary(reader.header)||lookup(reader.header.cwd)?.id!==space.id||reader.header.id!==id)continue
       const key=JSON.stringify([space.id,id,reader.header.createdAt])
       const inherited=reader.inheritedEventCount
       if(reader.header.isSeeded && !Number.isSafeInteger(inherited))continue
