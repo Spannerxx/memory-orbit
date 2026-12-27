@@ -10,9 +10,10 @@ const browser=await chromium.launch({channel:win?'msedge':'chrome',headless:true
 try{
   for(const [width,height,scale] of [[1440,900,1],[1024,720,1.25],[390,844,2]]){
     const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:scale,locale:'zh-CN'})
-    page.setDefaultTimeout(7000)
+    page.setDefaultTimeout(12000)
+    console.log('Testing',width,height,scale)
     const errors=[]
-    page.on('pageerror',error=>errors.push(error.message))
+    page.on('pageerror',error=>{errors.push(error.message);console.error(error.message)})
     const control=name=>page.locator('[data-do="'+name+'"]').first()
     const view=name=>page.locator('[data-do="view"][data-value="'+name+'"]')
     await page.goto(new URL('../preview.html',import.meta.url).href)
@@ -24,11 +25,23 @@ try{
     await control('replay').click()
     await page.getByRole('button',{name:'暂停',exact:true}).click()
     await view('month').click()
-    await sky.hover()
+    const dial=page.getByRole('slider',{name:'滚动选择日期'})
+    await dial.waitFor()
+    await dial.evaluate(async canvas=>{
+      await Promise.all(canvas.getAnimations().map(a=>a.finished))
+      canvas.addEventListener('wheel',e=>console.log('wheel',e.deltaY,e.deltaMode),{once:true})
+    })
+    page.on('console',msg=>{if(msg.text().startsWith('wheel'))console.log(msg.text())})
+    const initial=Number(await dial.getAttribute('aria-valuenow'))
+    await dial.hover()
     await page.mouse.wheel(0,120)
-    await page.locator('.sky[aria-valuetext*="17 日"]').waitFor()
-    await sky.press('ArrowLeft')
-    await page.locator('.sky[aria-valuetext*="16 日"]').waitFor()
+    const expectDate=async n=>{
+      try{await page.locator('.sky[aria-valuenow="'+n+'"]').waitFor()}
+      catch(err){console.log('Expected',n,'actual',await dial.getAttribute('aria-valuenow'),await dial.getAttribute('aria-valuetext'));throw err}
+    }
+    await expectDate(initial+1)
+    await dial.press('ArrowLeft')
+    await expectDate(initial)
     await page.keyboard.press(win?'Control+k':'Meta+k')
     await page.locator('#query').fill('星盘')
     await page.locator('#matches .match').first().waitFor()

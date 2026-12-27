@@ -27,6 +27,15 @@ test('DSH 已安装版本的 Typert @Remote 绑定和所有者权限',{skip:asar
   const version=JSON.parse(bytes(pos+Number(manifest.offset),manifest.size)).version
   console.log('DSH',version,process.platform,process.arch)
   if(process.env.DSH_EXPECT_VERSION)assert.equal(version,process.env.DSH_EXPECT_VERSION)
+  const packages=index.files.dsh.files.node_modules.files['@deepseek-ai'].files
+  const manifestJSON=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'))
+  for(const name of manifestJSON.dsh.client.inject){
+    const key=name.split('/')[1]
+    assert.ok(packages[key]?.files.lib.files['client.js'],name)
+  }
+  for(const name of ['workspace','storage-domain','session-persistence','session','agent-loop','agent-default-model','llm','typert-protocol']){
+    assert.ok(packages['dsh-'+name]?.files.lib.files['index.js'],name)
+  }
   const libs=['dsh-typert-protocol','cordis','cosmokit','dsh-error','dsh-util-values']
   const hook=registerHooks({
     resolve(id,ctx,next){
