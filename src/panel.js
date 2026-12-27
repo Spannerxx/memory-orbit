@@ -1,3 +1,4 @@
+import {archiveJSON,archiveMarkdown,parseArchive} from './archive.js'
 import {reviewView,reviewRange} from './review.js'
 import {buildSearch,memoryWeight} from './retrieval.js'
 import {networkView} from './network.js'
@@ -110,10 +111,16 @@ export function mountOrbit(host, api, css, logo) {
       const next=await api.call(action,{scope:data.scope,...payload})
       if(stopped)return
       data=next
+      if(action==='lock'){
+        graph=graphData=searchIndex=active=pick=null
+        filtered=[];facets=[]
+        state.search=state.tag=''
+      }
       if(payload.note){journal.enabled=false;view=newView();reset();focusDate(payload.note.at)}
       dialog.close()
       render(action==='star'||action==='settings'||action==='review')
-      if(message) toast(message)
+      if(action==='restore')toast('已恢复 '+next.added+' 条，重复记录已跳过')
+      else if(message) toast(message)
     } catch(e){toast(issueText(e))}
     finally {busy=false}
   }
@@ -160,7 +167,7 @@ export function mountOrbit(host, api, css, logo) {
     const empty=!data.rows.length
     const automatic=(global||current.path) && !api.demo && data.settings.capture
     const report=data.sync
-    const aiRows=data.stats?.some(s=>s.ai)?data.rows.filter(r=>r.session&&!r.edited&&data.stats.some(s=>s.ai&&s.id===r.scope)):[]
+    const aiRows=data.stats?.some(s=>s.ai)?data.rows.filter(r=>r.session&&!r.private&&!r.edited&&data.stats.some(s=>s.ai&&s.id===r.scope)):[]
     const progress=aiRows.length?' '+aiRows.filter(r=>r.analysis).length+'/'+aiRows.length:''
     const status=data.stats?.some(s=>s.error)?'AI 提炼已暂停'+progress:data.stats?.some(s=>s.generating)?'AI 提炼中'+progress:!automatic?'自动生成已关闭':report?.running?'正在读取会话 '+report.scanned+'/'+report.total:
       report?.failed?'有 '+report.failed+' 项读取失败，点刷新重试':global?'已同步 '+(data.stats||[]).filter(s=>s.capture).length+' 个工作区':'自动生成已开启'
@@ -247,6 +254,7 @@ export function mountOrbit(host, api, css, logo) {
     }).join('')+(list.length>limit?button('more','显示更多','显示更多','secondary more'):'')
   }
   function show(title,body) {
+    clearTimeout(secretTimer)
     dialog.innerHTML=`<div class="row modalTitle"><h2 id="dialogTitle">${esc(title)}</h2>${button('close','关闭',ico('close',19),'round')}</div>${body}<p class="error" role="alert"></p>`
     if(!dialog.open) dialog.showModal()
     dialog.scrollTop=0
@@ -267,6 +275,7 @@ export function mountOrbit(host, api, css, logo) {
       <label>内容<textarea name="body" rows="5" required maxlength="4000" placeholder="发生了什么？你有什么感受？">${esc(row?.body)}</textarea></label>
       <div class="attrs">${Object.entries(fields).map(([k,v],i)=>`<label>${v}<input name="${k}" list="list-${k}" maxlength="24" placeholder="${['日常','项目名称','例如，旅行','例如，小林'][i]}" value="${esc(seed?.[k])}"><datalist id="list-${k}">${groups(data.rows,r=>r[k]).map(([n])=>`<option value="${esc(n)}"></option>`).join('')}</datalist></label>`).join('')}</div>
       <label>记录时间<input name="at" type="datetime-local" required min="1970-01-01T00:00" max="9999-12-30T23:59" value="${dayKey(d)}T${shortTime(d)}"></label>
+      ${!api.demo?`<label class="check"><input type="checkbox" name="private" ${row?.private||parent?.private?'checked':''}>仅本机保存明文，排除模型调用和导出</label>`:''}
       <div class="row foot"><label class="check"><input name="starred" type="checkbox" ${row?.starred?'checked':''}>收藏记忆</label><button class="primary">保存记忆</button></div>
     </form>`)
   }
@@ -291,6 +300,7 @@ export function mountOrbit(host, api, css, logo) {
       ${row.analysis?`<div class="quote">AI · ${esc(row.analysis.summary)}</div>`:''}
       <p class="body">${esc(row.body)}</p><div class="tags">${tagLine(row)}</div>
       ${button('goal',row.goal?'更新目标':'设为目标',row.goal?'目标进度 · '+row.goal.progress+'%':'设为目标','link',`data-id="${esc(row.id)}"`)}
+      ${!api.demo?button('lock','加密记忆',row.private?'仅本机 · 加密记忆':'加密记忆','link',`data-id="${esc(row.id)}"`):''}
       ${button('connections','查看记忆关系','查看记忆关系'+ico('next',14),'related',`data-id="${esc(row.id)}"`)}
       ${related.map(r=>button('open',r.title,esc(kinds[r.kind]+' · '+r.title)+ico('next',16),'related',`data-id="${esc(r.id)}"`)).join('')}
       ${row.session?button('source','打开原会话','打开原会话'+ico('expand',14),'link'):''}
@@ -315,9 +325,10 @@ export function mountOrbit(host, api, css, logo) {
     $('#matches').innerHTML=`<div class="row searchCount">${found.length} 条结果${button('applySearch','在星盘中筛选','筛选当前时段','link')}</div>`+found.slice(0,60).map((r,i)=>button('open',r.title,`<i class="point ${r.kind}"></i><span>${esc(r.title)}</span><small>${esc(results[i].reason)}</small><time>${dayKey(new Date(r.at))}</time>`,'match',`data-id="${esc(r.id)}"`)).join('')+(found.length>60?'<p>仅列出前 60 条，请细化关键词。</p>':'')
   }
   function settings() {
+    const tools=api.demo?'':button('archive','私密记忆与备份','私密记忆与备份 · 已加密 '+(data.locked?.length||0)+' 条'+ico('next',14),'related')
     if(data.scope==='all'){
       const count=id=>data.rows.filter(r=>r.scope===id).length
-      return show('全局记忆星盘',`<p>汇总各工作区和个人笔记。收藏只在原工作区召回。选择工作区可配置自动生成与 AI 提炼。</p>
+      return show('全局记忆星盘',`${tools}<p>汇总各工作区和个人笔记。收藏只在原工作区召回。选择工作区可配置自动生成与 AI 提炼。</p>
         <div class="syncInfo">${data.rows.length} 条原始记忆 · 最近扫描 ${data.sync.scanned}/${data.sync.total} 个会话 · 失败 ${data.sync.failed} 项</div>
         ${data.stats.some(s=>s.error)?`<p class="warn">${[...new Set(data.stats.map(s=>s.error).filter(Boolean))].map(esc).join('<br>')}</p>${button('retry','重试 AI 提炼','重试 AI 提炼','secondary')}`:''}
         ${data.spaces.filter(s=>s.id!=='all').map(s=>{
@@ -328,9 +339,9 @@ export function mountOrbit(host, api, css, logo) {
     }
     const enabled=space().path && !api.demo
     const aiError=data.stats?.[0]?.error||''
-    const pending=data.rows.filter(r=>r.session&&!r.analysis&&!r.edited).length
-    show('记忆设置',`<h3>${esc(space().title)}</h3>
-      <p>${api.demo?'此页使用独立示例数据，改动仅在当前页面生效。刷新可重置，不连接 DSH。':enabled?'仅对这个工作区生效。记忆以明文保存在 DSH 宿主，删除星盘记录不会删除原会话。':'个人笔记支持手动记录。请切换至已注册的 DSH 工作区以配置对话功能。'}</p>
+    const pending=data.rows.filter(r=>r.session&&!r.private&&!r.analysis&&!r.edited).length
+    show('记忆设置',`${tools}<h3>${esc(space().title)}</h3>
+      <p>${api.demo?'此页使用独立示例数据，改动仅在当前页面生效。刷新可重置，不连接 DSH。':enabled?'仅对这个工作区生效。未加密的记忆以明文保存在 DSH 宿主，删除星盘记录不会删除原会话。':'个人笔记支持手动记录。请切换至已注册的 DSH 工作区以配置对话功能。'}</p>
       ${enabled?`<div class="syncInfo">会话生成 ${data.rows.filter(r=>r.session).length} 条 · 手写 ${data.rows.filter(r=>!r.session).length} 条
         ${data.sync?`<br>最近同步 · 已扫描 ${data.sync.scanned}/${data.sync.total} 个会话，新增 ${data.sync.added} 条，失败 ${data.sync.failed} 项`:''}</div>`:''}
       <form id="settings">${[['capture','从会话自动生成记忆','打开工作区时补录历史，新对话完成后自动追加。只在本机提取问题和回复片段，按关键词分类。重新开启会补录关闭期间的会话。'],['recall','新会话引用收藏','将本工作区最近 3 条收藏的标题和内容节选加入新会话。发送消息时，所选模型会收到这些内容。']].map(([key,name,desc])=>`<label class="setting"><span><b>${name}</b><small>${desc}</small></span><input type="checkbox" name="${key}" ${data.settings[key]?'checked':''} ${enabled?'':'disabled'}></label>`).join('')}
@@ -342,9 +353,45 @@ export function mountOrbit(host, api, css, logo) {
       ${enabled?'<div class="actions foot"><button class="primary push">保存设置</button></div>':''}</form>
       <p>点月份或外圈刻度可放大。月视图中滚动鼠标或用方向键逐日浏览，点击刻度定位，点「查看整月」返回。白星代表事实，橙星代表认知。选择一条事实可以补写感想。</p>`)
   }
+  let archiveDraft='',secretTimer
+  function backupPanel(){
+    archiveDraft=''
+    const locked=data.locked||[]
+    show('私密记忆与备份',`<h3>已加密 · ${locked.length}</h3>
+      <p>打开记忆详情可加密单条记录。口令交由 DSH 宿主处理，不保存在插件内。查看后 60 秒自动关闭。原始会话不随星盘副本加密。</p>
+      ${locked.map((r,i)=>button('peek','查看加密记忆 '+(i+1),'加密记忆 '+(i+1)+' · '+dayKey(new Date(r.at))+ico('next',14),'related',`data-index="${i}"`)).join('')}
+      <h3 class="subheading">导出当前范围</h3>
+      <p>包含当前工作区全部年份，全局模式包含所有工作区。明文记录 ${data.rows.filter(r=>!r.private).length} 条，排除仅本机记录。JSON 另含加密记录的密文，可用于恢复。Markdown 仅供阅读。</p>
+      <div class="actions exports">${button('exportJSON','导出 JSON','导出 JSON','secondary')}${button('exportMD','导出 Markdown','Markdown','secondary')}${button('copyJSON','复制 JSON','复制 JSON','secondary')}</div>
+      <h3 class="subheading">恢复 JSON 备份</h3><p>导入至${esc(data.scope==='all'?'个人笔记':space().title)}，跳过重复项。普通记录恢复为仅本机手写副本，无会话链接，不参与后续导出。密文仍需原口令。</p>
+      <input type="file" accept=".json,application/json" id="importFile" aria-label="选择备份文件">
+      <textarea id="importJSON" aria-label="粘贴 JSON 备份" placeholder="或在此粘贴 JSON" rows="3"></textarea>
+      ${button('previewImport','预览恢复','预览恢复','primary')}`)
+  }
+  function saveFile(text,ext){
+    const url=URL.createObjectURL(new Blob([text],{type:ext==='json'?'application/json':'text/markdown;charset=utf-8'}))
+    const a=document.createElement('a')
+    a.download='memory-orbit-'+dayKey(new Date())+'.'+ext
+    a.href=url;root.append(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+  }
+  function passForm(row,locking){
+    active=row
+    show(locking?'加密记忆':'打开加密记忆',`<p>${locking?'加密后不再显示于普通列表、搜索和模型提炼中。原始会话、以往引用和已发送请求不受影响。忘记口令将无法恢复此副本。':'仅查看不会解除加密。解除加密后将作为仅本机记录保存。'}</p>
+      <form id="secret" autocomplete="off"><label>独立口令（至少 10 位）<input type="password" name="pass" required minlength="10" maxlength="256" autocomplete="new-password"></label>
+      ${locking?'<label>再次输入口令<input type="password" name="again" required minlength="10" maxlength="256" autocomplete="new-password"></label>':''}
+      <div class="actions foot">${locking?'<button class="primary" value="lock">确认加密</button>':'<button class="primary" value="peek">仅查看</button><button class="secondary" value="unseal">解除加密</button>'}</div></form>`)
+  }
+  async function openSecret(payload){
+    const marker=active
+    const {note}=await api.call('peek',{...payload,scope:data.scope})
+    if(!dialog.open||marker!==active||!$('#secret'))return
+    show('加密记忆',`<h3>${esc(note.title)}</h3><p class="body">${esc(note.body)}</p><small>60 秒后自动关闭</small>`)
+    secretTimer=setTimeout(()=>dialog.close(),60000)
+  }
   function insight() {
     const info=summary(filtered)
-    const count=Math.min(20,filtered.length)
+    const count=Math.min(20,filtered.filter(r=>!r.private).length)
     const factIds=new Set(filtered.filter(r=>r.kind==='fact').map(r=>r.id))
     const linked=filtered.filter(r=>factIds.has(r.parent)).length
     const canDraft=space().path&&!api.demo
@@ -473,6 +520,19 @@ export function mountOrbit(host, api, css, logo) {
         return change('review',{conflict:c.id,before:c.old.row.version,after:c.current.row.version,choice:value},
           value?'已更新融合结果，原文保留':'已撤销确认')
       }
+      case 'archive':return backupPanel()
+      case 'exportJSON':return saveFile(archiveJSON(data),'json')
+      case 'exportMD':return saveFile(archiveMarkdown(data.rows),'md')
+      case 'copyJSON':await navigator.clipboard.writeText(archiveJSON(data));$('.error').textContent='已复制，请妥善保管';return
+      case 'previewImport':{
+        archiveDraft=$('#importJSON').value
+        const backup=parseArchive(archiveDraft)
+        return show('确认恢复',`<p>目标为${esc(data.scope==='all'?'个人笔记':space().title)}。将检查 ${backup.notes.length} 条普通记录和 ${backup.sealed.length} 条密文，已有记录不会被覆盖。</p>
+          ${button('restore','确认导入','确认导入','primary')}`)
+      }
+      case 'restore':return change('restore',{archive:archiveDraft})
+      case 'lock':return passForm(row,true)
+      case 'peek':return passForm(data.locked[Number(index)],false)
       case 'settings':return settings()
       case 'retry':return change('retry',{},'已重试采用当前模型的工作区')
       case 'jump':dialog.close();return read(value)
@@ -517,6 +577,16 @@ export function mountOrbit(host, api, css, logo) {
     e.preventDefault()
     if(busy)return
     const input=Object.fromEntries(new FormData(e.target))
+    if(e.target.id==='secret'){
+      const action=e.submitter?.value
+      if(!action)return
+      if(action==='lock'&&input.pass!==input.again){$('.error').textContent='两次输入的口令不一致';return}
+      const payload={id:active.id,version:active.version,pass:input.pass}
+      e.target.reset()
+      if(action==='peek')void openSecret(payload).catch(e=>toast(issueText(e)))
+      else void change(action,payload,action==='lock'?'已加密':'已解除加密，仍限本机')
+      return
+    }
     if(e.target.id==='goal'){
       void change('goal',{id:active.id,version:active.version,goal:{progress:Number(input.progress),due:input.due||''}},'目标已更新')
       return
@@ -527,15 +597,25 @@ export function mountOrbit(host, api, css, logo) {
     }
     try {
       const note=normalize({...input,at:new Date(input.at).getTime(),starred:!!input.starred})
+      note.private=!!input.private
       void change(active?'edit':'create',{note,...(active?{id:active.id,version:active.version}:{parent:draftParent,target:input.target||'personal'})},'记忆已保存')
     } catch(err){$('.error').textContent=issueText(err)}
   }
   const events=new AbortController()
   function on(target,name,handler){target.addEventListener(name,handler,{signal:events.signal})}
   on(root,'submit',submit)
+  if(dialog.addEventListener)on(dialog,'close',()=>{
+    if(!dialog.open){dialog.innerHTML='';clearTimeout(secretTimer);archiveDraft='';active=null}
+  })
   on(root,'click',e=>click(e).catch(err=>toast(issueText(err))))
   on(root,'input',e=>{if(e.target.id==='query')matches()})
   on(root,'change',e=>{
+    if(e.target.id==='importFile'){
+      const file=e.target.files[0],target=$('#importJSON')
+      if(file&&file.size<=12*1024*1024)void file.text().then(text=>target.value=text).catch(()=>toast('读取失败'))
+      else if(file)toast('备份超过 12 MB')
+      return
+    }
     if(e.target.id==='topic')return selectTopic(relationships().groups[Number(e.target.value)])
     if(e.target.id==='scope')void read(e.target.value)
     if(e.target.id==='period') {state.day=0;state[state.month?'month':'year']=Number(e.target.value);render()}
@@ -573,5 +653,5 @@ export function mountOrbit(host, api, css, logo) {
   },1000)
   on(window,'focus',refresh)
   void read(api.demo?'':'all')
-  return ()=>{stopped=true;cancelRotation();events.abort();clearInterval(poll);clearTimeout(timer);resize.disconnect();dialog.close();root.replaceChildren()}
+  return ()=>{stopped=true;cancelRotation();events.abort();clearTimeout(secretTimer);clearInterval(poll);clearTimeout(timer);resize.disconnect();dialog.close();root.replaceChildren()}
 }

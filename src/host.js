@@ -1,3 +1,5 @@
+import {seal,unseal,validateBox} from './vault.js'
+import {parseArchive,portableNote} from './archive.js'
 import {relationIndex,reviewLabels,reviewedNote} from './relations.js'
 import {safeRecall,recallMatches} from './retrieval.js'
 import {randomUUID} from 'node:crypto'
@@ -12,7 +14,8 @@ const record=value=>{
   if(!value?.scope||!value.id||!value.version)throw Error('无效的记忆记录')
   const {id,scope,version}=value
   if(value.deleted===true)return {id,scope,version,deleted:true}
-  return {...normalize(value),scope,id,version,session:value.session||'',parent:value.parent||'',
+  if(value.vault)return {id,scope,version,vault:validateBox(value.vault),at:value.at,session:value.session||'',parent:value.parent||''}
+  return {...normalize(value),private:value.private===true,scope,id,version,session:value.session||'',parent:value.parent||'',
     edited:value.edited===true,analysis:cleanAnalysis(value.analysis),
     goal:parseGoal(value.goal),views:Number.isSafeInteger(value.views)?value.views:0,lastSeen:Number.isSafeInteger(value.lastSeen)?value.lastSeen:0,
     contentVersion:value.contentVersion||version,
@@ -38,8 +41,10 @@ export function createHost(domain,registry,persistence,model) {
     queue=result.catch(()=>{})
     return result
   }
-  const entries=id=>[...notes.entries()].map(([,r])=>r)
+  const stored=id=>[...notes.entries()].map(([,r])=>r)
     .filter(r=>!r.deleted&&(id==='all'||r.scope===id)).sort((a,b)=>b.at-a.at)
+
+  const entries=id=>stored(id).filter(r=>!r.vault)
 
   function scopes() {
     const spaces=registry.list().map(w=>({id:w.id,path:w.path,title:w.title}))
@@ -57,7 +62,7 @@ export function createHost(domain,registry,persistence,model) {
     const previous=notes.get(id),version=randomUUID()
     const keep=preserve&&previous&&input.id===id&&input.version===previous.version
     await notes.put(id,{...normalize(input),scope,id,version,session,parent,edited,analysis,
-      goal:previous?.goal||null,views:previous?.views||0,lastSeen:previous?.lastSeen||0,
+      private:keep?previous.private:input.private===true,goal:previous?.goal||null,views:previous?.views||0,lastSeen:previous?.lastSeen||0,
       contentVersion:keep?(previous.contentVersion||previous.version):version,reviews:keep?previous.reviews:[]})
     changed()
   }
@@ -75,7 +80,7 @@ export function createHost(domain,registry,persistence,model) {
     const controller=new AbortController()
     const run=async()=>{
       while(!stopping&&!controller.signal.aborted&&settings(scope).aiModel===config.aiModel){
-        const batch=entries(scope).filter(r=>r.session&&!r.edited&&!r.analysis).slice(0,5)
+        const batch=entries(scope).filter(r=>r.session&&!r.private&&!r.edited&&!r.analysis).slice(0,5)
         if(!batch.length){resetRetry(scope);break}
         if(model?.name()!==config.aiModel)throw Error('model')
         const results=await model.analyze(batch,config.aiModel,controller.signal)
@@ -179,6 +184,7 @@ export function createHost(domain,registry,persistence,model) {
     for(const s of stats)for(const key of ['scanned','total','added','failed'])sync[key]+=s[key]||0
     return {scope,spaces:[{id:'all',title:'全局记忆',path:''},...spaces],revision,
       settings:global?{capture:stats.some(s=>s.capture),recall:false}:settings(scope),
+      locked:stored(scope).filter(r=>r.vault).map(({id,scope,version,at,vault})=>({id,scope,version,at,vault})),
       rows:entries(scope).map(row=>project(row,names)),sync,stats,model:model?.name()||''}
   }
 
@@ -191,6 +197,42 @@ export function createHost(domain,registry,persistence,model) {
         if(payload.sync===true&&(global||space.path))synchronize(scope)
         const catalog=[{id:'all',title:'全局记忆',path:''},...spaces]
         if(!jobs.size&&!aiJobs.size&&payload.revision===revision&&payload.catalog===JSON.stringify(catalog))return {unchanged:true}
+      }else if(action==='restore'){
+        const archive=parseArchive(payload.archive)
+        const target=global?'personal':scope
+        const fingerprint=r=>JSON.stringify([r.at,r.kind,r.title,r.body])
+        const existing=stored(global?'all':target)
+        const seen=new Set(existing.map(r=>r.vault?r.vault.data:fingerprint(r)))
+        const boxes=archive.sealed.map(validateBox)
+        let added=0
+        for(const item of [...archive.notes,...boxes]){
+          const key=item.format?item.data:fingerprint(item)
+          if(seen.has(key))continue
+          const id=randomUUID(),version=randomUUID()
+          const props=item.format?{vault:item,at:Date.now()}:{...item,edited:true,private:true}
+          await notes.put(id,{...props,id,scope:target,version})
+          seen.add(key)
+          added++
+          changed()
+        }
+        return {...snapshot(scope,scopes()),added}
+      }else if(['lock','peek','unseal'].includes(action)){
+        const old=notes.get(payload.id)
+        if(!old||old.deleted||old.version!==payload.version||(!global&&old.scope!==scope))throw Error('记忆已变更，请刷新后重试')
+        const {id,scope:target,at,session,parent}=old
+        if(action==='lock'){
+          if(old.vault)throw Error('记忆已加密')
+          const vault=await seal({...portableNote(old),analysis:old.analysis},payload.pass)
+          await notes.put(id,{id,scope:target,at,session,parent,vault,version:randomUUID()})
+          aiJobs.get(target)?.controller.abort()
+        }else{
+          const raw=await unseal(old.vault,payload.pass)
+          const note=portableNote(raw)
+          if(action==='peek')return {note}
+          await notes.put(id,{...note,id,scope:target,session,parent,version:randomUUID(),
+            analysis:cleanAnalysis(raw.analysis),edited:true,private:true})
+        }
+        changed()
       }else if(action==='goal'){
         const r=notes.get(payload.id)
         if(!r||r.deleted||r.vault||r.version!==payload.version||(!global&&r.scope!==scope))throw Error('记忆已变更，请刷新后重试')
@@ -236,7 +278,7 @@ export function createHost(domain,registry,persistence,model) {
         await put(target,payload.note,undefined,'',parent?.id)
       }else if(['edit','delete','star'].includes(action)){
         const old=notes.get(payload.id)
-        if(!old||old.deleted||(!global&&old.scope!==scope)||old.version!==payload.version)throw Error('记忆已变更，请关闭并刷新后再试')
+        if(!old||old.deleted||old.vault||(!global&&old.scope!==scope)||old.version!==payload.version)throw Error('记忆已变更，请关闭并刷新后再试')
         if(action==='delete'){
           if(old.session)await notes.put(old.id,{id:old.id,scope:old.scope,version:randomUUID(),deleted:true})
           else await notes.delete(old.id)
@@ -244,7 +286,7 @@ export function createHost(domain,registry,persistence,model) {
         }else{
           const star=action==='star'
           const next=star?{...old,starred:!old.starred}:payload.note
-          if(old.kind==='fact'&&next.kind!=='fact'&&entries(old.scope).some(r=>r.parent===old.id))
+          if(old.kind==='fact'&&next.kind!=='fact'&&stored(old.scope).some(r=>r.parent===old.id))
             throw Error('这条事实已有感想，请保留事实类型')
           await put(old.scope,next,old.id,old.session,next.kind==='thought'?old.parent:'',
             star?old.edited:true,star?old.analysis:null,star)
